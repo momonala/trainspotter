@@ -10,6 +10,8 @@ Flask web app that shows departure boards for nearby Berlin VBB stops, colour-co
 
 ![Departure boards](static/img/screenshot.png)
 
+![Grid view for a wall-mounted iPad](static/img/grid.png)
+
 ## Module layout
 
 ```
