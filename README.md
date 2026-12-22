@@ -6,6 +6,10 @@ Flask web app that shows departure boards for nearby Berlin VBB stops, colour-co
 
 ---
 
+## Screenshots
+
+![Departure boards](static/img/screenshot.png)
+
 ## Module layout
 
 ```
