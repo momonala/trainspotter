@@ -180,13 +180,13 @@ def get_nearby_stations(coordinates: tuple[float, float] | None = None) -> list[
     return parsed
 
 
-def get_departures(station_id: str) -> list[Departure]:
-    """Fetch departures from VBB for a stop ID."""
+def get_departures(station_id: str, duration_min: int = config["update_interval_min"]) -> list[Departure]:
+    """Fetch the next `duration_min` minutes of departures from VBB for a stop ID."""
     try:
         departures_resp = session.get(
             f"{VBB_API_BASE}/stops/{station_id}/departures",
             params={
-                "duration": config["update_interval_min"],
+                "duration": duration_min,
                 "linesOfStops": False,
                 "remarks": False,
                 "language": "en",

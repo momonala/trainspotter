@@ -22,9 +22,15 @@ trainspotter/
 │   ├── utils.py                # Walk time lookup, threshold calc, provenance cleansing, Google Maps cache
 │   ├── directions.py           # Bearing math + per-line direction arrow heuristics (S41/S42 ring etc)
 │   ├── datamodels.py           # Pydantic models: Station, Departure, Line, Location, Products
+│   ├── board.py                # Loads the fixed-station board from VBB, for the display page and the alarms
+│   ├── alarms_api.py           # /api/alarms endpoints for the Hub app
+│   ├── alarm_store.py          # Alarms and reminders in SQLite (data/alarms.db)
+│   ├── alarm_watcher.py        # Background thread: follows trains with alarms, picks trains for reminders
+│   ├── reminders.py            # Alarm and reminder models and matching rules, no I/O
+│   ├── push.py                 # Push notifications to Hub through Apple (APNs)
 │   ├── quadrants.py            # Filter departures by quadrant config, group into QuadrantData
 │   ├── config.py               # Single config loader (config.json + pyproject metadata); exposes FLASK_PORT etc
-│   └── env.py                  # Secrets loaded from .env (copy .env.example); GMAPS_API_KEY
+│   └── env.py                  # Secrets loaded from .env (copy .env.example); GMAPS_API_KEY and the APNs key
 ├── assets/
 │   └── vbb_stations.json       # Static stop snapshot (~thousands of stops); regenerate with scripts/fetch_stations.py
 ├── scripts/
@@ -181,6 +187,24 @@ sequenceDiagram
 
 Tapping a departure badge opens a full-screen zoom modal with a live countdown, direction arrow, and BVG line chip. The alarm sounds (Web Audio API + red pulse) at ≤7 min, the modal auto-dismisses at ≤5 min, and the alarm auto-stops 60s after it starts. Badges at ≤7 min also pulse red on the main grid (visual only, no sound). A header speaker icon mutes/unmutes the alarm (persisted in `localStorage`). iOS Safari suspends `AudioContext` until a user gesture, so `unlockAudio()` runs on schedule-modal open/save and on manual badge taps.
 
+### Hub alarms
+
+The Hub iOS app sets alarms and reminders through `/api/alarms`. They are separate from the display page's own reminders below, which stay in the browser.
+
+An alarm is one train, and rings when its countdown reaches 7m, as on the display page. A reminder looks for a train from 35 minutes before its target time, picks the closest one inside its window, and creates an alarm. While anything is due, `alarm_watcher.py` checks VBB every 30 seconds, looking 60 minutes ahead, and pushes a notification when:
+
+- a reminder picks a train
+- a train moves by 2 minutes or more
+- a train is missing from the feed for 2 minutes (the reminder then looks for another)
+- a train closer to the reminder's target appears
+- it is time to leave
+
+Smaller moves wake Hub silently once the alarm has rung, so the lock screen countdown stays right without a notification. They never change when the alarm rings.
+
+A minute after a train departs, its alarm is removed and Hub is woken silently to take the countdown off the lock screen.
+
+The endpoints accept only Hub, which sends its Cloudflare Access secret as a bearer token. `HUB_SECRET_SHA256` in `.env` is that secret's SHA-256 hash; without it, every request is refused. Notifications need `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` in `.env`. Hub is development-signed, so they go through Apple's sandbox host.
+
 ### Scheduled train reminders
 
 A client-side feature in `display.js`, persisted only in `localStorage` (`displaySchedules`) — no server involvement. The user picks a target departure time, a ±tolerance window (0–25 min, default 4), and a direction+line (validated against the live quadrant list). When a departure first appears inside that window, the zoom modal opens and **locks** onto it (same alarm/countdown as a manual tap); it holds that train until it departs, at which point the next-closest candidate locks. If a closer train appears while one is locked, a non-blocking toast offers a switch — it never switches automatically. Evaluation (`evaluateSchedules`) runs on every poll and every 1s clock tick against the live quadrant departures.
@@ -228,7 +252,7 @@ Copy and fill in secrets:
 
 ```bash
 cp .env.example .env
-# Set GMAPS_API_KEY in .env
+# Set GMAPS_API_KEY in .env, and the APNS_* values for Hub notifications
 ```
 
 Start the server:
@@ -250,6 +274,10 @@ Flask port, Spyglass host, and VBB API base URL are set in `config.json`.
 | `/display` | GET | iPad landscape display page (2×2 quadrant board) |
 | `/api/stations` | GET | Nearby stops with live departures. `?lat=..&lon=..` sets the user location; omitted → `config.json` fallback. |
 | `/api/display/data` | GET | Quadrant departure data for the fixed display station. Returns 502 if VBB fails. |
+| `/api/alarms` | GET | Alarms and reminders. The PUT and DELETE endpoints below return the same. |
+| `/api/alarms/trains/<uuid>` | PUT, DELETE | Set an alarm, switch it to another train, or cancel it. |
+| `/api/alarms/reminders/<uuid>` | PUT, DELETE | Save or delete a reminder. |
+| `/api/alarms/push-token` | POST | The phone's push token. |
 | `/observability` | GET | Redirect to the Spyglass dashboard for this project |
 
 ### Observability (Spyglass)
@@ -302,6 +330,7 @@ VBB upstream errors are logged at WARNING with `error.kind` for log search in Sp
   "walk_time": 7,
   "timestamp": "2026-05-21T10:36:00+02:00",
   "min_departure_min": 5,
+  "leave_before_min": 7,
   "quadrants": [
     {
       "key": "s1_26_up",

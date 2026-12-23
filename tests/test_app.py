@@ -96,7 +96,7 @@ def test_api_stations_without_coords_uses_config_fallback(mock_get_stations, cli
 # =============================================================================
 
 
-@patch("src.app.get_departures", return_value=[])
+@patch("src.board.get_departures", return_value=[])
 def test_api_display_data_follows_config(mock_departures, client):
     from src.config import config
 
@@ -105,11 +105,12 @@ def test_api_display_data_follows_config(mock_departures, client):
     data = response.get_json()
     assert data["walk_time"] == 7
     assert data["min_departure_min"] == config["min_departure_time_min"]
+    assert data["leave_before_min"] == 7
     assert "timestamp" in data
     assert [q["key"] for q in data["quadrants"]] == [q["key"] for q in config["display"]["quadrants"]]
 
 
-@patch("src.app.get_departures")
+@patch("src.board.get_departures")
 def test_api_display_data_departures_include_trip_id(mock_departures, client):
     from src.quadrants import DepartureSlot
     from src.quadrants import QuadrantData
@@ -129,7 +130,7 @@ def test_api_display_data_departures_include_trip_id(mock_departures, client):
             for q in quadrants_config
         ]
 
-    with patch("src.app.filter_and_group", side_effect=fake_filter):
+    with patch("src.board.filter_and_group", side_effect=fake_filter):
         response = client.get("/api/display/data")
     assert response.status_code == 200
     dep = response.get_json()["quadrants"][0]["departures"][0]
@@ -141,7 +142,7 @@ def test_api_display_data_departures_include_trip_id(mock_departures, client):
     }
 
 
-@patch("src.app.get_departures", return_value=[])
+@patch("src.board.get_departures", return_value=[])
 def test_api_display_data_fetches_each_configured_stop_once(mock_departures, client):
     from src.config import config
 
@@ -152,7 +153,7 @@ def test_api_display_data_fetches_each_configured_stop_once(mock_departures, cli
     assert sorted(c.args[0] for c in mock_departures.call_args_list) == sorted(expected)
 
 
-@patch("src.app.get_departures")
+@patch("src.board.get_departures")
 def test_api_display_data_returns_502_on_vbb_error(mock_get_departures, client):
     mock_get_departures.side_effect = VBBAPIError("downstream unavailable")
 

@@ -97,3 +97,6 @@ static/*.html
 
 # Local deploy helper (host-specific, never committed)
 deploy.py
+
+# Alarms and the phone's push token
+data/

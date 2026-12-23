@@ -13,19 +13,23 @@ from flask import render_template
 from flask import request
 from spyglass import configure_logging
 
+from .alarm_watcher import start_alarm_watcher
+from .alarms_api import alarms_api
+from .board import DISPLAY
+from .board import load_board
+from .board import station_id
 from .config import FLASK_PORT
 from .config import PROJECT_NAME
 from .config import SPYGLASS_HOST
 from .config import config
 from .datamodels import Station
 from .metrics import metrics
-from .quadrants import filter_and_group
+from .reminders import LEAVE_AT_MIN
 from .utils import get_configured_walk_time
 from .utils import get_thresholds
 from .utils import get_walk_time
 from .utils import process_station_departures
 from .vbb_api import VBBAPIError
-from .vbb_api import get_departures
 from .vbb_api import get_inbound_trains
 from .vbb_api import get_nearby_stations
 
@@ -35,6 +39,7 @@ configure_logging(host=SPYGLASS_HOST, project=PROJECT_NAME)
 
 basedir = Path(__file__).parent.parent
 app = Flask(__name__, template_folder=str(basedir / "templates"), static_folder=str(basedir / "static"))
+app.register_blueprint(alarms_api)
 logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 # ~111m precision — coarse enough to keep the joblib Google Maps cache hitting
@@ -118,21 +123,14 @@ def api_stations():
 @metrics.timed("display_data")
 def api_display_data():
     """Return quadrant departure data for the fixed display station as JSON."""
-    display_config = config["display"]
-    default_station_id = display_config["station_id"]
-    quadrants_by_station: dict[str, list[dict]] = {}
-    for q in display_config["quadrants"]:
-        quadrants_by_station.setdefault(q.get("station_id", default_station_id), []).append(q)
     now = datetime.now(UTC)
 
     try:
-        with ThreadPoolExecutor(max_workers=len(quadrants_by_station)) as pool:
-            departures_by_station = dict(
-                zip(quadrants_by_station, pool.map(get_departures, quadrants_by_station), strict=True)
-            )
+        quadrants_data = load_board(now)
     except VBBAPIError as error:
         logger.warning("VBB API error [%s]: %s", error.kind, error)
-        diagnostics = {"station_id": ",".join(quadrants_by_station), **error.to_diagnostics()}
+        station_ids = sorted({station_id(q) for q in DISPLAY["quadrants"]})
+        diagnostics = {"station_id": ",".join(station_ids), **error.to_diagnostics()}
         metrics.increment("response.502", tags={"route": "display_data"})
         return make_response(
             jsonify(
@@ -146,35 +144,22 @@ def api_display_data():
         )
 
     try:
-        # No cap: return every matching departure. The display shows 3 per quadrant
-        # and reveals the rest via horizontal scroll (see .departures-row in display.css).
-        grouped = {
-            q.key: q
-            for station_id, station_quadrants in quadrants_by_station.items()
-            for q in filter_and_group(
-                departures_by_station[station_id],
-                now,
-                quadrants_config=station_quadrants,
-                min_minutes=config["min_departure_time_min"],
-            )
-        }
-        quadrants_data = [grouped[q["key"]] for q in display_config["quadrants"]]
-
-        walk_time = get_configured_walk_time(display_config["station_name"])
+        walk_time = get_configured_walk_time(DISPLAY["station_name"])
 
         timestamp = now.astimezone(ZoneInfo("Europe/Berlin"))
         return jsonify(
             {
-                "station_name": display_config["station_name"],
+                "station_name": DISPLAY["station_name"],
                 "walk_time": walk_time,
                 "timestamp": timestamp.isoformat(),
                 "min_departure_min": config["min_departure_time_min"],
+                "leave_before_min": LEAVE_AT_MIN,
                 "quadrants": [
                     {
                         "key": q.key,
                         "label": q.label,
                         "arrow": q.arrow,
-                        "lines": next(c["lines"] for c in display_config["quadrants"] if c["key"] == q.key),
+                        "lines": next(c["lines"] for c in DISPLAY["quadrants"] if c["key"] == q.key),
                         "departures": [
                             {
                                 "tripId": d.tripId,
@@ -195,6 +180,7 @@ def api_display_data():
 
 
 def main():
+    start_alarm_watcher()
     logger.info("Starting server at http://localhost:%s", FLASK_PORT)
     app.run(host="127.0.0.1", port=FLASK_PORT, debug=False)
 
