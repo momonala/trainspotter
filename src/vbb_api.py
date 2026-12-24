@@ -130,7 +130,7 @@ MAX_NEARBY_STATIONS = 20
 _EARTH_RADIUS_M = 6_371_000
 
 
-def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle distance between two WGS84 points in meters."""
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     dphi = math.radians(lat2 - lat1)
@@ -150,7 +150,7 @@ def _rank_stops_by_distance(
     pairs: list[tuple[float, dict]] = []
     for stop in stops:
         loc = stop["location"]
-        meters = _haversine_meters(latitude, longitude, loc["latitude"], loc["longitude"])
+        meters = haversine_meters(latitude, longitude, loc["latitude"], loc["longitude"])
         if meters > max_straightline_m:
             continue
         pairs.append((meters, stop))

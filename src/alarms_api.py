@@ -12,12 +12,12 @@ from flask import abort
 from flask import jsonify
 from flask import request
 from pydantic import BaseModel
+from pydantic import Field
 from pydantic import ValidationError
 
 from .alarm_store import AlarmState
 from .alarm_store import edit_state
 from .alarm_store import read_state
-from .board import ARROW_BY_GROUP
 from .board import DISPLAY
 from .env import HUB_SECRET_SHA256
 from .push import save_device_token
@@ -32,8 +32,10 @@ LINES_BY_GROUP = {group["key"]: group["lines"] for group in DISPLAY["quadrants"]
 
 
 class AlarmRequest(BaseModel):
-    group_key: str
+    station_id: str = Field(pattern=r"^[0-9]+$")
+    arrow: str
     train: Train
+    leave_before_min: int = Field(ge=0, le=60)
 
 
 @alarms_api.before_request
@@ -58,10 +60,11 @@ def _state_json(state: AlarmState) -> Response:
             "alarms": [
                 {
                     "id": str(alarm.id),
-                    "group_key": alarm.group_key,
-                    "arrow": ARROW_BY_GROUP[alarm.group_key],
+                    "station_id": alarm.station_id,
+                    "arrow": alarm.arrow,
                     "train": alarm.train.model_copy(update={"when": alarm.departs_at}).model_dump(mode="json"),
                     "closer": alarm.closer.model_dump(mode="json") if alarm.closer else None,
+                    "leave_before_min": alarm.leave_before_min,
                     "rings_at": alarm.rings_at.isoformat(),
                 }
                 for alarm in alarms
@@ -83,15 +86,16 @@ def get_alarms() -> Response:
 
 @alarms_api.put("/trains/<uuid:alarm_id>")
 def set_alarm(alarm_id: UUID) -> Response:
-    """Create an alarm, or switch an existing one to another train."""
+    """Create an alarm, or change an existing one's train or leave time."""
     wanted = AlarmRequest.model_validate(request.get_json())
-    _require_group(wanted.group_key, wanted.train.line)
     with edit_state() as state:
         existing = state.alarms.get(alarm_id)
         state.alarms[alarm_id] = Alarm(
             id=alarm_id,
-            group_key=wanted.group_key,
+            station_id=wanted.station_id,
+            arrow=wanted.arrow,
             train=wanted.train,
+            leave_before_min=wanted.leave_before_min,
             reminder_id=existing.reminder_id if existing else None,
         )
     return _state_json(state)

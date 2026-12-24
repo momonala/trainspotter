@@ -46,7 +46,12 @@ def test_nobody_is_let_in_until_the_hash_is_configured(stranger, monkeypatch):
 
 
 def train(trip: str, line: str = "S1") -> dict:
-    return {"group_key": "s1_26_up", "train": {"tripId": trip, "line": line, "when": SOON.isoformat()}}
+    return {
+        "station_id": "900110011",
+        "arrow": "↑",
+        "train": {"tripId": trip, "line": line, "when": SOON.isoformat()},
+        "leave_before_min": 7,
+    }
 
 
 def test_alarm_can_be_set_and_deleted(client):
@@ -58,8 +63,22 @@ def test_alarm_can_be_set_and_deleted(client):
     assert client.delete(url).get_json()["alarms"] == []
 
 
+def test_extra_time_moves_an_alarm_that_is_already_set(client):
+    url = f"/api/alarms/trains/{uuid4()}"
+    client.put(url, json=train("a"))
+    [alarm] = client.put(url, json=train("a") | {"leave_before_min": 9}).get_json()["alarms"]
+    assert alarm["leave_before_min"] == 9
+    assert datetime.fromisoformat(alarm["rings_at"]) == SOON - timedelta(minutes=9, seconds=59)
+
+
+@pytest.mark.parametrize("change", [{"station_id": "../stops"}, {"leave_before_min": -1}, {"leave_before_min": 61}])
+def test_impossible_alarms_are_refused(client, change):
+    assert client.put(f"/api/alarms/trains/{uuid4()}", json=train("a") | change).status_code == 400
+    assert read_state().alarms == {}
+
+
 def test_hub_gets_the_latest_departure_but_the_same_ring_time(client):
-    alarm = Alarm(id=uuid4(), group_key="s1_26_up", train=Train(tripId="a", line="S1", when=SOON))
+    alarm = Alarm(id=uuid4(), station_id="900110011", arrow="↑", train=Train(tripId="a", line="S1", when=SOON))
     alarm.moved_to = SOON + timedelta(minutes=1)
     with edit_state() as state:
         state.alarms[alarm.id] = alarm
@@ -74,7 +93,13 @@ def test_switching_keeps_the_alarm_with_its_reminder(client):
     first, closer = Train(tripId="a", line="S1", when=SOON), Train(tripId="b", line="S1", when=SOON)
     with edit_state() as state:
         state.alarms[alarm_id] = Alarm(
-            id=alarm_id, group_key="s1_26_up", train=first, reminder_id=reminder_id, closer=closer, leave_sent=True
+            id=alarm_id,
+            station_id="900110011",
+            arrow="↑",
+            train=first,
+            reminder_id=reminder_id,
+            closer=closer,
+            leave_sent=True,
         )
     client.put(f"/api/alarms/trains/{alarm_id}", json=train("b"))
 

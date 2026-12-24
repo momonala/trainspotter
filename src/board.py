@@ -5,44 +5,45 @@ from datetime import datetime
 from functools import partial
 
 from .config import config
+from .datamodels import Departure
 from .quadrants import QuadrantData
 from .quadrants import filter_and_group
 from .vbb_api import get_departures
 
 DISPLAY = config["display"]
-ARROW_BY_GROUP = {quadrant["key"]: quadrant["direction"] for quadrant in DISPLAY["quadrants"]}
 
 
 def station_id(quadrant_config: dict) -> str:
     return quadrant_config.get("station_id", DISPLAY["station_id"])
 
 
-def load_board(
-    now: datetime,
-    duration_min: int = config["update_interval_min"],
-    min_minutes: int = config["min_departure_time_min"],
-) -> list[QuadrantData]:
-    """Fetch the board in config order. Raises VBBAPIError if any stop can't be loaded."""
-    quadrants_by_station: dict[str, list[dict]] = {}
-    for quadrant in DISPLAY["quadrants"]:
-        quadrants_by_station.setdefault(station_id(quadrant), []).append(quadrant)
+BOARD_STATIONS = {station_id(quadrant) for quadrant in DISPLAY["quadrants"]}
 
-    with ThreadPoolExecutor(max_workers=len(quadrants_by_station)) as pool:
-        departures_by_station = dict(
-            zip(
-                quadrants_by_station,
-                pool.map(partial(get_departures, duration_min=duration_min), quadrants_by_station),
-                strict=True,
-            )
-        )
+
+def load_departures(stations: set[str], duration_min: int) -> dict[str, list[Departure]]:
+    """Fetch several stops at once. Raises VBBAPIError if any of them can't be loaded."""
+    with ThreadPoolExecutor(max_workers=len(stations)) as pool:
+        return dict(zip(stations, pool.map(partial(get_departures, duration_min=duration_min), stations), strict=True))
+
+
+def group_board(
+    departures_by_station: dict[str, list[Departure]], now: datetime, min_minutes: int
+) -> list[QuadrantData]:
+    """The board in config order, from the departures of at least BOARD_STATIONS."""
     grouped = {
         group.key: group
-        for station, station_quadrants in quadrants_by_station.items()
+        for station in BOARD_STATIONS
         for group in filter_and_group(
             departures_by_station[station],
             now,
-            quadrants_config=station_quadrants,
+            quadrants_config=[quadrant for quadrant in DISPLAY["quadrants"] if station_id(quadrant) == station],
             min_minutes=min_minutes,
         )
     }
     return [grouped[quadrant["key"]] for quadrant in DISPLAY["quadrants"]]
+
+
+def load_board(now: datetime) -> list[QuadrantData]:
+    """Raises VBBAPIError if any stop can't be loaded."""
+    departures = load_departures(BOARD_STATIONS, duration_min=config["update_interval_min"])
+    return group_board(departures, now, min_minutes=config["min_departure_time_min"])

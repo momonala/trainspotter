@@ -14,8 +14,12 @@ from .datamodels import Departure
 from .datamodels import Station
 from .directions import compute_direction
 from .env import GMAPS_API_KEY
+from .vbb_api import haversine_meters
 
 logger = logging.getLogger(__name__)
+
+HOME_RADIUS_M = 200
+"""Wide enough for GPS drift indoors, on top of the rounding of coordinates."""
 
 disk_cache = Memory(str(basedir / ".cache"), verbose=0)
 
@@ -45,18 +49,13 @@ def get_configured_walk_time(station_name: str) -> int | None:
     return config["stations"][station_key]["walk_time"]
 
 
-def get_walk_time(station: Station, current_coordinates: tuple[float, float] | None = None) -> int | None:
-    """Walk time to a station: from config when the station is configured, else via Google Maps.
-
-    Raises:
-        ValueError: If the station is not configured and no current coordinates were given.
-    """
-    walk_time = get_configured_walk_time(station.name)
-    if walk_time is not None:
-        logger.debug("Station %s is configured with walk time %d minutes", station.name, walk_time)
-        return walk_time
-    if current_coordinates is None:
-        raise ValueError(f"current_coordinates required for unconfigured station {station.name!r}")
+def get_walk_time(station: Station, current_coordinates: tuple[float, float]) -> int:
+    """Walk time to a station: at home from config when the station is configured, else via Google Maps."""
+    home = (config["location"]["latitude"], config["location"]["longitude"])
+    is_at_home = haversine_meters(*current_coordinates, *home) <= HOME_RADIUS_M
+    configured = get_configured_walk_time(station.name) if is_at_home else None
+    if configured is not None:
+        return configured
     destination_coordinates = (round(station.location.latitude, 4), round(station.location.longitude, 4))
     return _get_walk_time_gmaps(current_coordinates, destination_coordinates, station.name)
 
@@ -112,7 +111,7 @@ def cleanse_provenance(provenance: str, max_length: int = 28) -> str:
 
 
 def process_station_departures(
-    station: Station, departures: list[Departure], browser_coordinates: tuple[float, float] | None = None
+    station: Station, departures: list[Departure], browser_coordinates: tuple[float, float]
 ) -> list[dict]:
     """Process departures for a station, calculating directions and wait times.
 
@@ -129,10 +128,11 @@ def process_station_departures(
             continue
 
         minutes_until = int((departure.when - now).total_seconds() / 60)
-        wait_time = minutes_until - (walk_time or 0)
+        wait_time = minutes_until - walk_time
 
         processed.append(
             {
+                "tripId": departure.tripId,
                 "transport_type": cleanse_transport_type(departure),
                 "line": departure.line.name,
                 "when": departure.when.isoformat(),

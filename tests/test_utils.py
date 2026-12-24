@@ -2,14 +2,19 @@ from unittest.mock import Mock
 
 import pytest
 
+from src import utils
 from src.datamodels import Departure
 from src.datamodels import Line
+from src.datamodels import Location
+from src.datamodels import Products
+from src.datamodels import Station
 from src.directions import bearing_to_cardinal
 from src.directions import get_direction
 from src.directions import get_initial_bearing
 from src.utils import cleanse_provenance
 from src.utils import cleanse_transport_type
 from src.utils import get_thresholds
+from src.utils import get_walk_time
 
 
 def test_get_thresholds():
@@ -89,3 +94,18 @@ def test_bearing_to_cardinal(bearing: float, expected: str):
 )
 def test_get_direction(line: str, cardinal: str, expected: str):
     assert get_direction(line, cardinal) == expected
+
+
+@pytest.mark.parametrize(
+    ("coordinates", "expected"),
+    [((52.552, 13.400), 7), ((52.553, 13.401), 7), ((52.549, 13.388), 14)],
+)
+def test_configured_walk_times_only_count_at_home(monkeypatch, coordinates, expected):
+    monkeypatch.setattr(utils, "_get_walk_time_gmaps", lambda origin, destination, name: 14)
+    station = Station(
+        id="900110011",
+        name="S Bornholmer Str.",
+        location=Location(latitude=52.554759, longitude=13.397838),
+        products=Products(suburban=True),
+    )
+    assert get_walk_time(station, coordinates) == expected

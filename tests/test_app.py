@@ -26,7 +26,7 @@ def stations_api_departure() -> Mock:
     mock_line = Mock()
     mock_line.name = "S41"
     mock_line.product = "suburban"
-    mock_departure = Mock()
+    mock_departure = Mock(tripId="trip-ring")
     mock_departure.line = mock_line
     mock_departure.when = datetime.now(UTC) + timedelta(minutes=10)
     mock_departure.stop = Mock(location=mock_location)
@@ -36,7 +36,7 @@ def stations_api_departure() -> Mock:
 
 @pytest.fixture
 def stations_api_station() -> Mock:
-    station = Mock()
+    station = Mock(id="900007102")
     station.name = "Test Station"
     station.distance = 100
     station.location = Location(latitude=52.5, longitude=13.4)
@@ -75,7 +75,9 @@ def test_api_stations_returns_json(
 
     assert response.status_code == 200
     data = response.get_json()
-    assert "stations" in data
+    [row] = data["stations"]
+    assert row["id"] == "900007102"
+    assert row["departures"][0]["tripId"] == "trip-ring"
     assert "gmaps_api_key" not in str(data)
     # Coords are rounded to 3 decimals before ranking / walk-time lookup
     mock_get_stations.assert_called_once_with((52.522, 13.413))

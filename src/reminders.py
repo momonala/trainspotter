@@ -38,8 +38,11 @@ class Alarm(BaseModel):
     """One train to leave for, chosen by a tap or by a reminder."""
 
     id: UUID
-    group_key: str
+    station_id: str
+    arrow: str
     train: Train
+    leave_before_min: int = LEAVE_AT_MIN
+    """The walk to the station, plus any extra time to get ready."""
     reminder_id: UUID | None = None
     closer: Train | None = None
     """A train nearer the reminder's target that has appeared since this one was picked."""
@@ -54,8 +57,8 @@ class Alarm(BaseModel):
 
     @property
     def rings_at(self) -> datetime:
-        """When the countdown first reads LEAVE_AT_MIN. It drops seconds, so that is almost a minute earlier."""
-        return self.train.when - timedelta(minutes=LEAVE_AT_MIN, seconds=59)
+        """When the countdown first reads leave_before_min. It drops seconds, so that is almost a minute earlier."""
+        return self.train.when - timedelta(minutes=self.leave_before_min, seconds=59)
 
 
 class Reminder(BaseModel):

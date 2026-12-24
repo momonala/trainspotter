@@ -15,6 +15,7 @@ from spyglass import configure_logging
 
 from .alarm_watcher import start_alarm_watcher
 from .alarms_api import alarms_api
+from .board import BOARD_STATIONS
 from .board import DISPLAY
 from .board import load_board
 from .board import station_id
@@ -51,13 +52,14 @@ COORDINATE_ACCURACY_DECIMALS = 3
 ASSET_VERSION = int(datetime.now(UTC).timestamp())
 
 
-def _station_board_row(station: Station, user_coords: tuple[float, float] | None) -> dict:
+def _station_board_row(station: Station, user_coords: tuple[float, float]) -> dict:
     """One station's departures and timing metadata for the dashboard JSON."""
     walk_time = get_walk_time(station, user_coords)
     departures = get_inbound_trains(station)
     station_departures = process_station_departures(station, departures, user_coords)
-    red_threshold, yellow_threshold = get_thresholds(walk_time) if walk_time is not None else (None, None)
+    red_threshold, yellow_threshold = get_thresholds(walk_time)
     return {
+        "id": station.id,
         "name": station.name,
         "distance": station.distance,
         "walkTime": walk_time,
@@ -68,7 +70,7 @@ def _station_board_row(station: Station, user_coords: tuple[float, float] | None
 
 def _build_station_board_rows(
     stations: list[Station],
-    user_coords: tuple[float, float] | None,
+    user_coords: tuple[float, float],
 ) -> list[dict]:
     """Fetch departures for all stations in parallel and build dashboard rows."""
     if not stations:
@@ -129,8 +131,7 @@ def api_display_data():
         quadrants_data = load_board(now)
     except VBBAPIError as error:
         logger.warning("VBB API error [%s]: %s", error.kind, error)
-        station_ids = sorted({station_id(q) for q in DISPLAY["quadrants"]})
-        diagnostics = {"station_id": ",".join(station_ids), **error.to_diagnostics()}
+        diagnostics = {"station_id": ",".join(sorted(BOARD_STATIONS)), **error.to_diagnostics()}
         metrics.increment("response.502", tags={"route": "display_data"})
         return make_response(
             jsonify(
@@ -159,7 +160,8 @@ def api_display_data():
                         "key": q.key,
                         "label": q.label,
                         "arrow": q.arrow,
-                        "lines": next(c["lines"] for c in DISPLAY["quadrants"] if c["key"] == q.key),
+                        "station_id": station_id(c),
+                        "lines": c["lines"],
                         "departures": [
                             {
                                 "tripId": d.tripId,
@@ -170,7 +172,7 @@ def api_display_data():
                             for d in q.departures
                         ],
                     }
-                    for q in quadrants_data
+                    for q, c in zip(quadrants_data, DISPLAY["quadrants"], strict=True)
                 ],
             }
         )

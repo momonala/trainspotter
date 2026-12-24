@@ -127,7 +127,7 @@ flowchart TB
 1. Browser resolves geolocation once on load.
 2. Every `GET /api/stations?lat=..&lon=..` resolves nearby stops from the snapshot — stateless, no coords or stop list held server-side (no params → `config.json` location fallback).
 3. Each stop's departures are fetched in parallel (one thread per stop via `ThreadPoolExecutor`).
-4. Walk time comes from `config.json["stations"]` if the station name matches; otherwise Google Maps (joblib disk cache in `.cache/`, coords rounded to 3 decimals for stable cache keys).
+4. Within 200 m of the configured `location`, walk time comes from `config.json["stations"]` if the station name matches; otherwise Google Maps (joblib disk cache in `.cache/`, coords rounded to 3 decimals for stable cache keys).
 
 ```mermaid
 sequenceDiagram
@@ -141,7 +141,7 @@ sequenceDiagram
     Browser->>Flask: GET /api/stations?lat=..&lon=..
     Flask->>Snapshot: haversine rank within max_nearby_straightline_m
     loop Each selected stop (up to max_dashboard_stations)
-      Flask->>GMaps: walking duration (if stop not in config.stations; disk-cached)
+      Flask->>GMaps: walking duration (unless at home and stop in config.stations; disk-cached)
       Flask->>VBB: GET /stops/{id}/departures
     end
     Flask-->>Browser: {stations}
@@ -191,7 +191,7 @@ Tapping a departure badge opens a full-screen zoom modal with a live countdown, 
 
 The Hub iOS app sets alarms and reminders through `/api/alarms`. They are separate from the display page's own reminders below, which stay in the browser.
 
-An alarm is one train, and rings when its countdown reaches 7m, as on the display page. A reminder looks for a train from 35 minutes before its target time, picks the closest one inside its window, and creates an alarm. While anything is due, `alarm_watcher.py` checks VBB every 30 seconds, looking 60 minutes ahead, and pushes a notification when:
+An alarm is one train at one station, which can be any station, not only those on the board. It rings when its countdown reaches `leave_before_min`, which Hub sets to the walk time plus any extra time. A reminder covers the board's stations only, and its alarms ring at 7m, as on the display page. It looks for a train from 35 minutes before its target time, picks the closest one inside its window, and creates an alarm. While anything is due, `alarm_watcher.py` checks VBB every 30 seconds, looking 60 minutes ahead, and pushes a notification when:
 
 - a reminder picks a train
 - a train moves by 2 minutes or more
@@ -222,9 +222,9 @@ Limits: `localStorage`-only (not synced across devices, cleared with site data),
 | `flask_port` | Yes | int | Port the Flask server listens on. |
 | `spyglass_host` | Yes | str | Spyglass host for logs/metrics (`host:port`). |
 | `vbb_api_base` | Yes | str | VBB Transport REST base URL. Self-hosted default: `http://localhost:3000`; public mirror: `https://v6.vbb.transport.rest`. |
-| `stations.<name>.walk_time` | No | int (minutes) | Hardcoded walk time; `<name>` is a substring matched against the station's display name (lowercase). Overrides Google Maps. |
+| `stations.<name>.walk_time` | No | int (minutes) | Hardcoded walk time; `<name>` is a substring matched against the station's display name (lowercase). Overrides Google Maps within 200 m of `location`. |
 | `walk_time_buffer` | Yes | int (minutes) | Half-width of the yellow zone around walk time. |
-| `location.latitude` / `.longitude` | Yes | float | Fallback coordinates used when no browser geolocation is available. |
+| `location.latitude` / `.longitude` | Yes | float | Home. Where `stations.<name>.walk_time` applies, and the fallback when no geolocation is available. |
 | `max_nearby_straightline_m` | No | int (meters) | Radius filter for stop selection from snapshot. Default: `1500`. |
 | `max_dashboard_stations` | No | int | Caps the number of stops shown on the dashboard. No limit if absent. |
 | `update_interval_min` | Yes | int (minutes) | VBB `duration` query param — fetch departures within this window. |
@@ -275,7 +275,7 @@ Flask port, Spyglass host, and VBB API base URL are set in `config.json`.
 | `/api/stations` | GET | Nearby stops with live departures. `?lat=..&lon=..` sets the user location; omitted → `config.json` fallback. |
 | `/api/display/data` | GET | Quadrant departure data for the fixed display station. Returns 502 if VBB fails. |
 | `/api/alarms` | GET | Alarms and reminders. The PUT and DELETE endpoints below return the same. |
-| `/api/alarms/trains/<uuid>` | PUT, DELETE | Set an alarm, switch it to another train, or cancel it. |
+| `/api/alarms/trains/<uuid>` | PUT, DELETE | Set an alarm, change its train or `leave_before_min`, or cancel it. |
 | `/api/alarms/reminders/<uuid>` | PUT, DELETE | Save or delete a reminder. |
 | `/api/alarms/push-token` | POST | The phone's push token. |
 | `/observability` | GET | Redirect to the Spyglass dashboard for this project |
@@ -300,11 +300,13 @@ VBB upstream errors are logged at WARNING with `error.kind` for log search in Sp
 {
   "stations": [
     {
+      "id": "900007102",
       "name": "S Gesundbrunnen",
       "distance": 450,
       "walkTime": 15,
       "departures": [
         {
+          "tripId": "1|123|0|80|1012025",
           "transport_type": "S-Bahn",
           "line": "S41",
           "when": "2025-01-01T12:30:00+01:00",
@@ -336,6 +338,8 @@ VBB upstream errors are logged at WARNING with `error.kind` for log search in Sp
       "key": "s1_26_up",
       "label": "S1/26",
       "arrow": "↑",
+      "station_id": "900110011",
+      "lines": ["S1", "S2", "S25", "S26"],
       "departures": [
         { "tripId": "1|123|0|80|1012025", "when": "2026-05-21T10:43:00+02:00", "line": "S1",  "provenance": "Oranienburg" },
         { "tripId": "1|456|0|80|1012025", "when": "2026-05-21T10:50:00+02:00", "line": "S26", "provenance": "Teltow Stadt" }
